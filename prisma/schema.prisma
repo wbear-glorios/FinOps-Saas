@@ -1,0 +1,283 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  FINANCE_TEAM
+  VIEWER
+}
+
+enum SubscriptionTier {
+  FREE
+  SMB
+  MID_MARKET
+  ENTERPRISE
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+enum ExpenseCategory {
+  SALARIES
+  RENT
+  UTILITIES
+  SOFTWARE
+  MARKETING
+  TRAVEL
+  SUPPLIES
+  SERVICES
+  OTHER
+}
+
+enum IntegrationProvider {
+  QUICKBOOKS
+  XERO
+  STRIPE
+  PAYPAL
+  WISE
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  emailVerified DateTime?
+  name          String?
+  password      String?
+  image         String?
+  role          UserRole  @default(VIEWER)
+  companyId     String?
+  company       Company?  @relation(fields: [companyId], references: [id])
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  accounts      Account[]
+  sessions      Session[]
+  invoices      Invoice[]
+  expenses      Expense[]
+  
+  @@index([companyId])
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+  
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+  
+  @@unique([identifier, token])
+}
+
+model Company {
+  id                String            @id @default(cuid())
+  name              String
+  industry          String?
+  businessType      String?
+  currency          String            @default("USD")
+  fiscalYearEnd     DateTime?
+  logoUrl           String?
+  subscriptionTier  SubscriptionTier  @default(FREE)
+  subscriptionEnds  DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  
+  users             User[]
+  invoices          Invoice[]
+  expenses          Expense[]
+  forecasts         CashflowForecast[]
+  scenarios         Scenario[]
+  integrations      Integration[]
+  aiInsights        AIInsight[]
+  
+  @@index([subscriptionTier])
+}
+
+model Invoice {
+  id                String         @id @default(cuid())
+  invoiceNumber     String         @unique
+  companyId         String
+  company           Company        @relation(fields: [companyId], references: [id])
+  createdById       String
+  createdBy         User           @relation(fields: [createdById], references: [id])
+  
+  clientName        String
+  clientEmail       String
+  clientAddress     String?
+  
+  amount            Float
+  currency          String         @default("USD")
+  status            InvoiceStatus  @default(DRAFT)
+  
+  issueDate         DateTime       @default(now())
+  dueDate           DateTime
+  paidDate          DateTime?
+  
+  items             Json           // Array of invoice items
+  notes             String?        @db.Text
+  
+  reminderSent      Boolean        @default(false)
+  lastReminderDate  DateTime?
+  
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  
+  @@index([companyId])
+  @@index([status])
+  @@index([createdById])
+}
+
+model Expense {
+  id          String          @id @default(cuid())
+  companyId   String
+  company     Company         @relation(fields: [companyId], references: [id])
+  createdById String
+  createdBy   User            @relation(fields: [createdById], references: [id])
+  
+  amount      Float
+  currency    String          @default("USD")
+  category    ExpenseCategory
+  vendor      String
+  description String?         @db.Text
+  date        DateTime        @default(now())
+  receiptUrl  String?
+  
+  isRecurring Boolean         @default(false)
+  recurringFrequency String?  // monthly, quarterly, yearly
+  
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  
+  @@index([companyId])
+  @@index([category])
+  @@index([createdById])
+}
+
+model CashflowForecast {
+  id              String   @id @default(cuid())
+  companyId       String
+  company         Company  @relation(fields: [companyId], references: [id])
+  
+  forecastDate    DateTime
+  predictedInflow Float
+  predictedOutflow Float
+  confidence      Float    // 0-1 confidence score
+  
+  notes           String?  @db.Text
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  @@index([companyId])
+  @@index([forecastDate])
+}
+
+model Scenario {
+  id                  String   @id @default(cuid())
+  companyId           String
+  company             Company  @relation(fields: [companyId], references: [id])
+  
+  name                String
+  description         String?  @db.Text
+  
+  revenueGrowthRate   Float    // percentage
+  expenseChangeRate   Float    // percentage
+  additionalCosts     Float    @default(0)
+  
+  projectedRevenue    Float
+  projectedExpenses   Float
+  projectedProfit     Float
+  
+  timeframe           Int      // days
+  
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  
+  @@index([companyId])
+}
+
+model Integration {
+  id              String              @id @default(cuid())
+  companyId       String
+  company         Company             @relation(fields: [companyId], references: [id])
+  
+  provider        IntegrationProvider
+  isActive        Boolean             @default(true)
+  accessToken     String?             @db.Text
+  refreshToken    String?             @db.Text
+  expiresAt       DateTime?
+  
+  lastSyncedAt    DateTime?
+  syncFrequency   String              @default("daily") // hourly, daily, weekly
+  
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  
+  @@unique([companyId, provider])
+  @@index([companyId])
+}
+
+model AIInsight {
+  id          String   @id @default(cuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id])
+  
+  type        String   // cost_optimization, payment_delay, cash_runway, etc.
+  title       String
+  description String   @db.Text
+  impact      String   // HIGH, MEDIUM, LOW
+  actionable  Boolean  @default(true)
+  
+  metadata    Json?    // Additional data like savings amount, vendors, etc.
+  
+  isRead      Boolean  @default(false)
+  isDismissed Boolean  @default(false)
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@index([companyId])
+  @@index([type])
+}
+
